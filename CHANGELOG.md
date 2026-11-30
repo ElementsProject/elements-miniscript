@@ -14,6 +14,15 @@
 - Miniscript and policy strings accept a trailing descriptor checksum, which is verified. The text after the last `#` is read as the checksum, so a key containing `#` is only accepted when a valid checksum follows.
 - `pegin()` and `legacy_pegin()` descriptors can be parsed from strings. `LegacyPegin` displays its inner descriptor without the inner checksum. A successful parse does not check the restrictions that pegin spending places on the descriptor. Unsupported forms, such as an `eltr` Elements descriptor, still parse and can panic in the unchanged Bitcoin-side methods, including `bitcoin_address`, `bitcoin_witness_script` and `get_bitcoin_satisfaction`.
 - Updating a PSET output with an `eltr` descriptor that has no script tree sets its `tap_tree` to `None`.
+- Breaking: the descriptor key types (`DescriptorPublicKey`, `DescriptorSecretKey`, `DefiniteDescriptorKey` and the types they are built from) and `DescriptorKeyParseError` are re-exported from rust-miniscript 13.2 instead of being defined here. Every key error message changes, `DescriptorKeyParseError` is no longer `Copy`, and `SinglePub`, `DescriptorXKey` and `DescriptorMultiXKey` no longer implement `MiniscriptKey` or `Display`.
+- Breaking: `ConversionError` becomes rust-miniscript's `#[non_exhaustive]` `NonDefiniteKeyError`, and `Error::Conversion` becomes `Error::NonDefiniteKey`. `HardenedChild` and `MultiKey` are renamed `HardenedStep` and `Multipath`, `Wildcard` and `MaximumDepthExceeded` are new, and the type no longer derives `PartialOrd`, `Ord`, `Hash` or `Copy`.
+- Breaking: `DefiniteDescriptorKey::new` is public and rejects a wildcard, a hardened step after an xpub, several derivation paths, and a derivation deeper than BIP32's maximum depth of 255. `at_derivation_index` and `DefiniteDescriptorKey::from_str` report the same errors, and a key string deeper than that depth fails to parse. A `ct()` descriptor with a hardened blinding key now fails in `at_derivation_index` instead of `address`.
+- Breaking: `DefiniteDescriptorKey::derive_public_key` and `Descriptor::<DefiniteDescriptorKey>::derived_descriptor` no longer return a `Result`.
+- Breaking: remove the deprecated `is_deriveable` and `derive`. Use `has_wildcard` and `at_derivation_index`.
+- Breaking: `UtxoUpdateError` and `OutputUpdateError` derive only `Debug`, `PartialEq`, `Eq` and `Clone`.
+- `DescriptorSecretKey::to_public` converts a multi-xpriv whose hardened steps are shared by all its paths, so `Descriptor::parse_descriptor` accepts such keys.
+- A WIF secret key and a hex `ct()` view key keep their key origin, which was previously dropped.
+- Add a `parse_descriptor_definite` fuzz target.
 
 # 0.5.0 - Sep 20, 2026
 
