@@ -565,29 +565,29 @@ impl FromStr for DescriptorPublicKey {
 }
 
 /// Descriptor key conversion error
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
-pub enum ConversionError {
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum NonDefiniteKeyError {
     /// Attempted to convert a key with hardened derivations to a bitcoin public key
-    HardenedChild,
+    HardenedStep,
     /// Attempted to convert a key with multiple derivation paths to a bitcoin public key
-    MultiKey,
+    Multipath,
 }
 
-impl fmt::Display for ConversionError {
+impl fmt::Display for NonDefiniteKeyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match *self {
-            ConversionError::HardenedChild => "hardened child step in bip32 path",
-            ConversionError::MultiKey => "multiple existing keys",
+            NonDefiniteKeyError::HardenedStep => "hardened child step in bip32 path",
+            NonDefiniteKeyError::Multipath => "multiple existing keys",
         })
     }
 }
 
-impl error::Error for ConversionError {
+impl error::Error for NonDefiniteKeyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        use self::ConversionError::*;
+        use self::NonDefiniteKeyError::*;
 
         match self {
-            HardenedChild | MultiKey => None,
+            HardenedStep | Multipath => None,
         }
     }
 }
@@ -676,7 +676,7 @@ impl DescriptorPublicKey {
 
     #[deprecated(note = "use at_derivation_index instead")]
     /// Deprecated name for [`Self::at_derivation_index`].
-    pub fn derive(self, index: u32) -> Result<DefiniteDescriptorKey, ConversionError> {
+    pub fn derive(self, index: u32) -> Result<DefiniteDescriptorKey, NonDefiniteKeyError> {
         self.at_derivation_index(index)
     }
 
@@ -692,7 +692,7 @@ impl DescriptorPublicKey {
     /// # Errors
     ///
     /// - If `index` is hardened.
-    pub fn at_derivation_index(self, index: u32) -> Result<DefiniteDescriptorKey, ConversionError> {
+    pub fn at_derivation_index(self, index: u32) -> Result<DefiniteDescriptorKey, NonDefiniteKeyError> {
         let definite = match self {
             DescriptorPublicKey::Single(_) => self,
             DescriptorPublicKey::XPub(xpub) => {
@@ -701,12 +701,12 @@ impl DescriptorPublicKey {
                     Wildcard::Unhardened => xpub.derivation_path.into_child(
                         bip32::ChildNumber::from_normal_idx(index)
                             .ok()
-                            .ok_or(ConversionError::HardenedChild)?,
+                            .ok_or(NonDefiniteKeyError::HardenedStep)?,
                     ),
                     Wildcard::Hardened => xpub.derivation_path.into_child(
                         bip32::ChildNumber::from_hardened_idx(index)
                             .ok()
-                            .ok_or(ConversionError::HardenedChild)?,
+                            .ok_or(NonDefiniteKeyError::HardenedStep)?,
                     ),
                 };
                 DescriptorPublicKey::XPub(DescriptorXKey {
@@ -716,7 +716,7 @@ impl DescriptorPublicKey {
                     wildcard: Wildcard::None,
                 })
             }
-            DescriptorPublicKey::MultiXPub(_) => return Err(ConversionError::MultiKey),
+            DescriptorPublicKey::MultiXPub(_) => return Err(NonDefiniteKeyError::Multipath),
         };
 
         Ok(DefiniteDescriptorKey::new(definite)
@@ -1098,7 +1098,7 @@ impl DefiniteDescriptorKey {
     pub fn derive_public_key<C: Verification>(
         &self,
         secp: &Secp256k1<C>,
-    ) -> Result<bitcoin::PublicKey, ConversionError> {
+    ) -> Result<bitcoin::PublicKey, NonDefiniteKeyError> {
         match self.0 {
             DescriptorPublicKey::Single(ref pk) => match pk.key {
                 SinglePubKey::FullKey(pk) => Ok(pk),
@@ -1111,7 +1111,7 @@ impl DefiniteDescriptorKey {
                 Wildcard::None => match xpk.xkey.derive_pub(secp, &xpk.derivation_path.as_ref()) {
                     Ok(xpub) => Ok(bitcoin::PublicKey::new(xpub.public_key)),
                     Err(bip32::Error::CannotDeriveFromHardenedKey) => {
-                        Err(ConversionError::HardenedChild)
+                        Err(NonDefiniteKeyError::HardenedStep)
                     }
                     Err(e) => unreachable!("cryptographically unreachable: {}", e),
                 },

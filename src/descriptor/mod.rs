@@ -52,7 +52,7 @@ mod key;
 pub use self::csfs_cov::{CovError, CovOperations, LegacyCSFSCov, LegacyCovSatisfier};
 pub(crate) use self::key::maybe_fmt_master_id;
 pub use self::key::{
-    ConversionError, DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError,
+    NonDefiniteKeyError, DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError,
     DescriptorMultiXKey, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey,
     SinglePriv, SinglePub, SinglePubKey, Wildcard,
 };
@@ -827,18 +827,18 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
     pub fn at_derivation_index(
         &self,
         index: u32,
-    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, ConversionError> {
+    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, NonDefiniteKeyError> {
         struct Derivator(u32);
 
-        impl Translator<DescriptorPublicKey, DefiniteDescriptorKey, ConversionError> for Derivator {
+        impl Translator<DescriptorPublicKey, DefiniteDescriptorKey, NonDefiniteKeyError> for Derivator {
             fn pk(
                 &mut self,
                 pk: &DescriptorPublicKey,
-            ) -> Result<DefiniteDescriptorKey, ConversionError> {
+            ) -> Result<DefiniteDescriptorKey, NonDefiniteKeyError> {
                 pk.clone().at_derivation_index(self.0)
             }
 
-            translate_hash_clone!(DescriptorPublicKey, DescriptorPublicKey, ConversionError);
+            translate_hash_clone!(DescriptorPublicKey, DescriptorPublicKey, NonDefiniteKeyError);
         }
         self.translate_pk(&mut Derivator(index))
     }
@@ -848,7 +848,7 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
     pub fn derive(
         &self,
         index: u32,
-    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, ConversionError> {
+    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, NonDefiniteKeyError> {
         self.at_derivation_index(index)
     }
 
@@ -881,7 +881,7 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
         &self,
         secp: &secp256k1_zkp::Secp256k1<C>,
         index: u32,
-    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, ConversionError> {
+    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, NonDefiniteKeyError> {
         self.at_derivation_index(index)?.derived_descriptor(secp)
     }
 
@@ -1078,7 +1078,7 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
         secp: &secp256k1_zkp::Secp256k1<C>,
         script_pubkey: &Script,
         range: Range<u32>,
-    ) -> Result<Option<(u32, Descriptor<bitcoin::PublicKey, Ext>)>, ConversionError> {
+    ) -> Result<Option<(u32, Descriptor<bitcoin::PublicKey, Ext>)>, NonDefiniteKeyError> {
         let range = if self.has_wildcard() { range } else { 0..1 };
 
         for i in range {
@@ -1155,21 +1155,21 @@ impl<Ext: Extension> Descriptor<DefiniteDescriptorKey, Ext> {
     pub fn derived_descriptor<C: secp256k1::Verification>(
         &self,
         secp: &secp256k1::Secp256k1<C>,
-    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, ConversionError> {
+    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, NonDefiniteKeyError> {
         struct Derivator<'a, C: secp256k1::Verification>(&'a secp256k1::Secp256k1<C>);
 
         impl<'a, C: secp256k1::Verification>
-            Translator<DefiniteDescriptorKey, bitcoin::PublicKey, ConversionError>
+            Translator<DefiniteDescriptorKey, bitcoin::PublicKey, NonDefiniteKeyError>
             for Derivator<'a, C>
         {
             fn pk(
                 &mut self,
                 pk: &DefiniteDescriptorKey,
-            ) -> Result<bitcoin::PublicKey, ConversionError> {
+            ) -> Result<bitcoin::PublicKey, NonDefiniteKeyError> {
                 pk.derive_public_key(self.0)
             }
 
-            translate_hash_clone!(DefiniteDescriptorKey, bitcoin::PublicKey, ConversionError);
+            translate_hash_clone!(DefiniteDescriptorKey, bitcoin::PublicKey, NonDefiniteKeyError);
         }
 
         let derived = self.translate_pk(&mut Derivator(secp))?;

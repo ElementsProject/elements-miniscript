@@ -1008,14 +1008,14 @@ pub trait PsbtInputExt {
     fn update_with_descriptor_unchecked(
         &mut self,
         descriptor: &Descriptor<DefiniteDescriptorKey, CovenantExt<CovExtArgs>>,
-    ) -> Result<Descriptor<bitcoin::PublicKey, CovenantExt<CovExtArgs>>, descriptor::ConversionError>;
+    ) -> Result<Descriptor<bitcoin::PublicKey, CovenantExt<CovExtArgs>>, descriptor::NonDefiniteKeyError>;
 }
 
 impl PsbtInputExt for psbt::Input {
     fn update_with_descriptor_unchecked(
         &mut self,
         descriptor: &Descriptor<DefiniteDescriptorKey, CovenantExt<CovExtArgs>>,
-    ) -> Result<Descriptor<bitcoin::PublicKey, CovenantExt<CovExtArgs>>, descriptor::ConversionError>
+    ) -> Result<Descriptor<bitcoin::PublicKey, CovenantExt<CovExtArgs>>, descriptor::NonDefiniteKeyError>
     {
         let (derived, _) = update_item_with_descriptor_helper(self, descriptor, None)?;
         Ok(derived)
@@ -1043,14 +1043,14 @@ pub trait PsbtOutputExt {
     fn update_with_descriptor_unchecked(
         &mut self,
         descriptor: &Descriptor<DefiniteDescriptorKey>,
-    ) -> Result<Descriptor<bitcoin::PublicKey>, descriptor::ConversionError>;
+    ) -> Result<Descriptor<bitcoin::PublicKey>, descriptor::NonDefiniteKeyError>;
 }
 
 impl PsbtOutputExt for psbt::Output {
     fn update_with_descriptor_unchecked(
         &mut self,
         descriptor: &Descriptor<DefiniteDescriptorKey>,
-    ) -> Result<Descriptor<bitcoin::PublicKey>, descriptor::ConversionError> {
+    ) -> Result<Descriptor<bitcoin::PublicKey>, descriptor::NonDefiniteKeyError> {
         let (derived, _) = update_item_with_descriptor_helper(self, descriptor, None)?;
         Ok(derived)
     }
@@ -1063,20 +1063,20 @@ struct KeySourceLookUp(
     pub secp256k1::Secp256k1<VerifyOnly>,
 );
 
-impl Translator<DefiniteDescriptorKey, bitcoin::PublicKey, descriptor::ConversionError>
+impl Translator<DefiniteDescriptorKey, bitcoin::PublicKey, descriptor::NonDefiniteKeyError>
     for KeySourceLookUp
 {
     fn pk(
         &mut self,
         xpk: &DefiniteDescriptorKey,
-    ) -> Result<bitcoin::PublicKey, descriptor::ConversionError> {
+    ) -> Result<bitcoin::PublicKey, descriptor::NonDefiniteKeyError> {
         let derived = xpk.derive_public_key(&self.1)?;
         self.0.insert(
             derived.to_public_key(),
             (
                 xpk.master_fingerprint(),
                 xpk.full_derivation_path()
-                    .ok_or(descriptor::ConversionError::MultiKey)?,
+                    .ok_or(descriptor::NonDefiniteKeyError::Multipath)?,
             ),
         );
         Ok(derived)
@@ -1085,7 +1085,7 @@ impl Translator<DefiniteDescriptorKey, bitcoin::PublicKey, descriptor::Conversio
     translate_hash_clone!(
         DescriptorPublicKey,
         bitcoin::PublicKey,
-        descriptor::ConversionError
+        descriptor::NonDefiniteKeyError
     );
 }
 
@@ -1193,7 +1193,7 @@ fn update_item_with_descriptor_helper<F: PsbtFields>(
         Descriptor<bitcoin::PublicKey, CovenantExt<CovExtArgs>>,
         bool,
     ),
-    descriptor::ConversionError,
+    descriptor::NonDefiniteKeyError,
 > {
     let secp = secp256k1::Secp256k1::verification_only();
 
@@ -1272,7 +1272,7 @@ fn update_tr_psbt_helper<Ext, Ext2, F: PsbtFields>(
     item: &mut F,
     tr_derived: &Tr<bitcoin::PublicKey, Ext>,
     tr_xpk: &Tr<DefiniteDescriptorKey, Ext2>,
-) -> Result<(), descriptor::ConversionError>
+) -> Result<(), descriptor::NonDefiniteKeyError>
 where
     Ext: ParseableExt,
     Ext2: Extension,
@@ -1292,7 +1292,7 @@ where
                 ik_xpk.master_fingerprint(),
                 ik_xpk
                     .full_derivation_path()
-                    .ok_or(descriptor::ConversionError::MultiKey)?,
+                    .ok_or(descriptor::NonDefiniteKeyError::Multipath)?,
             ),
         ),
     );
@@ -1331,7 +1331,7 @@ where
                         (
                             xpk.master_fingerprint(),
                             xpk.full_derivation_path()
-                                .ok_or(descriptor::ConversionError::MultiKey)?,
+                                .ok_or(descriptor::NonDefiniteKeyError::Multipath)?,
                         ),
                     )
                 });
@@ -1375,7 +1375,7 @@ pub enum UtxoUpdateError {
     /// The unsigned transaction didn't have an input at that index
     MissingInputUtxo,
     /// Derivation error
-    DerivationError(descriptor::ConversionError),
+    DerivationError(descriptor::NonDefiniteKeyError),
     /// The PSBT's `witness_utxo` and/or `non_witness_utxo` were invalid or missing
     UtxoCheck,
     /// The PSBT's `witness_utxo` and/or `non_witness_utxo` had a script_pubkey that did not match
@@ -1423,7 +1423,7 @@ pub enum OutputUpdateError {
     /// The raw unsigned transaction didn't have an output at that index
     MissingTxOut,
     /// Derivation error
-    DerivationError(descriptor::ConversionError),
+    DerivationError(descriptor::NonDefiniteKeyError),
     /// The output's script_pubkey did not match the descriptor
     MismatchedScriptPubkey,
 }
