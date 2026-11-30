@@ -50,7 +50,6 @@ pub use self::sortedmulti::SortedMultiVec;
 pub mod checksum;
 mod key;
 pub use self::csfs_cov::{CovError, CovOperations, LegacyCSFSCov, LegacyCovSatisfier};
-pub(crate) use self::key::maybe_fmt_master_id;
 pub use self::key::{
     NonDefiniteKeyError, DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError,
     DescriptorMultiXKey, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey,

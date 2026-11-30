@@ -455,7 +455,7 @@ impl DescriptorSecretKey {
 }
 
 /// Writes the fingerprint of the origin, if there is one.
-pub(crate) fn maybe_fmt_master_id(
+fn maybe_fmt_master_id(
     f: &mut fmt::Formatter<'_>,
     origin: &Option<(bip32::Fingerprint, bip32::DerivationPath)>,
 ) -> fmt::Result {

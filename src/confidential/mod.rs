@@ -35,6 +35,31 @@ use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, CovenantExt, Extension, ParseableExt};
 use crate::{expression, Error, MiniscriptKey, ToPublicKey, TranslatePk, Translator};
 
+/// Writes the fingerprint of the origin, if there is one.
+fn maybe_fmt_master_id(
+    f: &mut fmt::Formatter<'_>,
+    origin: &Option<(bip32::Fingerprint, bip32::DerivationPath)>,
+) -> fmt::Result {
+    if let Some((ref master_id, ref master_deriv)) = *origin {
+        fmt::Formatter::write_str(f, "[")?;
+        for byte in master_id.as_bytes() {
+            write!(f, "{:02x}", byte)?;
+        }
+        fmt_derivation_path(f, master_deriv)?;
+        fmt::Formatter::write_str(f, "]")?;
+    }
+
+    Ok(())
+}
+
+/// Writes a derivation path to the formatter, no leading 'm'
+fn fmt_derivation_path(f: &mut fmt::Formatter<'_>, path: &bip32::DerivationPath) -> fmt::Result {
+    for child in path {
+        write!(f, "/{}", child)?;
+    }
+    Ok(())
+}
+
 /// A description of a blinding key
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -53,7 +78,7 @@ impl fmt::Display for Key {
             Key::Bare(pk) => fmt::Display::fmt(pk, f),
             Key::View(sk) => {
                 if let DescriptorSecretKey::Single(sk) = sk {
-                    crate::descriptor::maybe_fmt_master_id(f, &sk.origin)?;
+                    maybe_fmt_master_id(f, &sk.origin)?;
                     for byte in &sk.key.inner.secret_bytes() {
                         write!(f, "{:02x}", byte)?;
                     }
