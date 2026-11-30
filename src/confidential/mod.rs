@@ -315,7 +315,7 @@ impl_from_str!(
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
-
+    use bitcoin::hex::DisplayHex;
     use elements::Address;
 
     use super::*;
@@ -626,9 +626,10 @@ mod tests {
         let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi/0";
         assert!(matches!(parse(xprv).unwrap().key, Key::View(DescriptorSecretKey::XPrv(_))));
 
-        // A WIF secret key is not a view key, and it is not a public key either
+        // A WIF secret key is not a view key, and it is not a public key either, with or without an origin
         let wif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn";
         assert!(parse(wif).is_err());
+        assert!(parse(&format!("[d34db33f/0h]{wif}")).is_err());
 
         // The origin of a hex view key is kept and displayed
         let with_origin = format!("[d34db33f/0h]{hex}");
@@ -638,6 +639,13 @@ mod tests {
             Key::View(DescriptorSecretKey::Single(ref sk)) if sk.origin.is_some()
         ));
         assert!(desc.to_string().starts_with(&format!("ct([d34db33f/0']{hex},")));
+
+        // An ELIP-151 view key is the same key as its hex form, with the same flags
+        let xpub = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+        let elip151 = Descriptor::<DescriptorPublicKey>::from_str(&format!("ct(elip151,elwpkh({xpub}/*))")).unwrap();
+        let Key::View(DescriptorSecretKey::Single(ref sk)) = elip151.key else { panic!("view key") };
+        let hex = sk.key.inner.secret_bytes().to_lower_hex_string();
+        assert_eq!(parse(&hex).unwrap().key, elip151.key);
     }
 
     #[test]

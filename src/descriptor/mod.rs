@@ -2283,4 +2283,43 @@ pk(03f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8))";
         Descriptor::<DescriptorPublicKey>::from_str("elwsh(andor(pk(tpubDEN9WSToTyy9ZQfaYqSKfmVqmq1VVLNtYfj3Vkqh67et57eJ5sTKZQBkHqSwPUsoSskJeaYnPttHe2VrkCsKA27kUaN9SDc5zhqeLzKa1rr/0'/<0;1>/*),older(10000),pk(tpubD8LYfn6njiA2inCoxwM7EuN3cuLVcaHAwLYeups13dpevd3nHLRdK9NdQksWXrhLQVxcUZRpnp5CkJ1FhE61WRAsHxDNAkvGkoQkAeWDYjV/8/<0;1;2;3;4>/*)))").unwrap_err();
         Descriptor::<DescriptorPublicKey>::from_str("elwsh(andor(pk(tpubDEN9WSToTyy9ZQfaYqSKfmVqmq1VVLNtYfj3Vkqh67et57eJ5sTKZQBkHqSwPUsoSskJeaYnPttHe2VrkCsKA27kUaN9SDc5zhqeLzKa1rr/0'/<0;1;2;3>/*),older(10000),pk(tpubD8LYfn6njiA2inCoxwM7EuN3cuLVcaHAwLYeups13dpevd3nHLRdK9NdQksWXrhLQVxcUZRpnp5CkJ1FhE61WRAsHxDNAkvGkoQkAeWDYjV/8/<0;1;2>/*)))").unwrap_err();
     }
+
+    // The key types come from rust-miniscript. 
+    // Check that its key checks reach Elements descriptors.
+    // A key deeper than BIP32's maximum depth of 255 fails to parse, and
+    // a one built in code cannot become definite, so nothing can panic deriving from it later.
+    #[test]
+    fn key_depth_limit_through_descriptors() {
+        let xpub = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+        let steps = |n: usize| "/0".repeat(n);
+        let parse = |s: String| Descriptor::<DescriptorPublicKey>::from_str(&s);
+
+        assert!(parse(format!("eltr({xpub}{})", steps(255))).is_ok());
+        assert!(parse(format!("eltr({xpub}{})", steps(256))).is_err());
+        assert!(parse(format!("elwpkh({xpub}{}/*)", steps(254))).is_ok());
+        assert!(parse(format!("elwpkh({xpub}{}/*)", steps(255))).is_err());
+
+        let key = DescriptorPublicKey::XPub(DescriptorXKey {
+            origin: None,
+            xkey: bip32::Xpub::from_str(xpub).unwrap(),
+            derivation_path: vec![bip32::ChildNumber::from(0); 256].into(),
+            wildcard: Wildcard::None,
+        });
+        let desc = Descriptor::<DescriptorPublicKey>::new_tr(key, None).unwrap();
+        assert_eq!(
+            desc.at_derivation_index(0).map(|_| ()),
+            Err(NonDefiniteKeyError::MaximumDepthExceeded)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn descriptor_public_key_serde() {
+        let key = "[abcdef00/0'/1']tpubDBrgjcxBxnXyL575sHdkpKohWu5qHKoQ7TJXKNrYznh5fVEGBv89hA8ENW7A8MFVpFUSvgLqc4Nj1WZcpePX6rrxviVtPowvMuGF5rdT2Vi/2";
+        let public_key = DescriptorPublicKey::from_str(key).unwrap();
+
+        let json = serde_json::to_string(&public_key).unwrap();
+        assert_eq!(json, format!("\"{}\"", key));
+        assert_eq!(serde_json::from_str::<DescriptorPublicKey>(&json).unwrap(), public_key);
+    }
 }
