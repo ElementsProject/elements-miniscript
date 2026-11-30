@@ -22,8 +22,10 @@ pub mod elip151;
 pub mod slip77;
 
 use std::fmt;
+use std::str::FromStr;
 
 use bitcoin::bip32;
+use bitcoin::hex::FromHex;
 use elements::secp256k1_zkp;
 
 use crate::descriptor::checksum::{self, verify_checksum};
@@ -58,6 +60,35 @@ fn fmt_derivation_path(f: &mut fmt::Formatter<'_>, path: &bip32::DerivationPath)
         write!(f, "/{}", child)?;
     }
     Ok(())
+}
+
+/// Parses the view key of a `ct()` descriptor.
+///
+/// A view key is a 64-character hex secret key or an extended private key, either with an optional key origin.
+/// A WIF secret key is not accepted.
+fn parse_view_key(s: &str) -> Result<DescriptorSecretKey, Error> {
+    // rust-miniscript does not export `parse_key_origin`, so only find where the key starts
+    let key_start = if s.starts_with('[') { s.find(']').map_or(0, |end| end + 1) } else { 0 };
+    let (origin_part, key_part) = s.split_at(key_start);
+
+    if key_part.len() == 64 {
+        let bytes = Vec::<u8>::from_hex(key_part)
+            .map_err(|_| Error::Unexpected("Error while parsing a HEX private key".to_owned()))?;
+        let network = bitcoin::network::Network::Bitcoin; // any key works here
+        let sk = bitcoin::PrivateKey::from_slice(&bytes, network)
+            .map_err(|_| Error::Unexpected("Error while parsing a HEX private key".to_owned()))?;
+        // rust-miniscript parses a single key as WIF, so hand it the key in that form and let it parse the origin
+        DescriptorSecretKey::from_str(&format!("{}{}", origin_part, sk.to_wif()))
+            .map_err(|e| Error::Unexpected(e.to_string()))
+    } else {
+        match DescriptorSecretKey::from_str(s) {
+            Ok(DescriptorSecretKey::Single(_)) => {
+                Err(Error::Unexpected("a WIF secret key cannot be a view key".to_owned()))
+            }
+            Ok(sk) => Ok(sk),
+            Err(e) => Err(Error::Unexpected(e.to_string())),
+        }
+    }
 }
 
 /// A description of a blinding key
@@ -275,7 +306,7 @@ impl_from_str!(
                 ("slip77", _, _) => return Err(Error::BadDescriptor(
                     "slip77() must have exactly one argument".to_owned()
                 )),
-                _ => expression::terminal(keyexpr, |s: &str| DescriptorSecretKey::from_str_inner(s, true)).map(Key::View)
+                _ => expression::terminal(keyexpr, parse_view_key).map(Key::View)
                 .or_else(|_| expression::terminal(keyexpr, DescriptorPublicKey::from_str).map(Key::Bare))?,
             },
             descriptor: crate::Descriptor::from_tree(desc)?,
@@ -582,6 +613,24 @@ mod tests {
             assert_eq!(addr_conf, &desc.address(&secp, &elements::AddressParams::LIQUID).unwrap().to_string());
             assert_eq!(addr_unconf, &desc.unconfidential_address(&elements::AddressParams::LIQUID).unwrap().to_string());
         }
+    }
+
+    #[test]
+    fn view_key_forms() {
+        let pk = "021a8fb6bd5a653b021b98a2a785725b8ddacfe3687bc043aa7f4d25d3a48d40b5";
+        let parse = |key: &str| {
+            Descriptor::<DescriptorPublicKey>::from_str(&format!("ct({key},elwpkh({pk}))"))
+        };
+
+        // A hex secret key and an extended private key are view keys
+        let hex = "ab16855a17319477d4283fe5c29cc7d047f81e8ffb199e20d9be1bc31a751c4c";
+        assert!(matches!(parse(hex).unwrap().key, Key::View(DescriptorSecretKey::Single(_))));
+        let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi/0";
+        assert!(matches!(parse(xprv).unwrap().key, Key::View(DescriptorSecretKey::XPrv(_))));
+
+        // A WIF secret key is not a view key, and it is not a public key either
+        let wif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn";
+        assert!(parse(wif).is_err());
     }
 
     #[test]
