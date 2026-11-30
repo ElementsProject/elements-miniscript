@@ -184,6 +184,9 @@ impl<T: Extension + ParseableExt> Descriptor<DescriptorPublicKey, T> {
     ///
     /// # Errors
     /// - If index ≥ 2^31
+    /// - If the descriptor or the blinding key contains multi-path derivations
+    /// - If deriving a key would go deeper than BIP32's maximum depth of 255
+    /// - If the blinding key is an xpub with a hardened derivation step or a hardened wildcard
     pub fn at_derivation_index(&self, index: u32) -> Result<Descriptor<DefiniteDescriptorKey, T>, NonDefiniteKeyError> {
         let definite_key = match self.key.clone() {
             Key::Slip77(k) => Key::Slip77(k),
