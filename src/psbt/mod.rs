@@ -1070,7 +1070,7 @@ impl Translator<DefiniteDescriptorKey, bitcoin::PublicKey, descriptor::NonDefini
         &mut self,
         xpk: &DefiniteDescriptorKey,
     ) -> Result<bitcoin::PublicKey, descriptor::NonDefiniteKeyError> {
-        let derived = xpk.derive_public_key(&self.1)?;
+        let derived = xpk.derive_public_key(&self.1);
         self.0.insert(
             derived.to_public_key(),
             (

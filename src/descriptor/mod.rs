@@ -48,12 +48,11 @@ pub use self::sh::{Sh, ShInner};
 pub use self::sortedmulti::SortedMultiVec;
 
 pub mod checksum;
-mod key;
 pub use self::csfs_cov::{CovError, CovOperations, LegacyCSFSCov, LegacyCovSatisfier};
-pub use self::key::{
-    NonDefiniteKeyError, DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError,
-    DescriptorMultiXKey, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey,
-    SinglePriv, SinglePub, SinglePubKey, Wildcard,
+pub use bitcoin_miniscript::descriptor::{
+    DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError, DescriptorMultiXKey,
+    DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey, MalformedKeyDataKind,
+    NonDefiniteKeyError, SinglePriv, SinglePub, SinglePubKey, Wildcard, XKeyNetwork,
 };
 pub use self::tr::{TapLeafScript, TapTree, Tr};
 /// Alias type for a map of public key to secret key
@@ -1165,7 +1164,7 @@ impl<Ext: Extension> Descriptor<DefiniteDescriptorKey, Ext> {
                 &mut self,
                 pk: &DefiniteDescriptorKey,
             ) -> Result<bitcoin::PublicKey, NonDefiniteKeyError> {
-                pk.derive_public_key(self.0)
+                Ok(pk.derive_public_key(self.0))
             }
 
             translate_hash_clone!(DefiniteDescriptorKey, bitcoin::PublicKey, NonDefiniteKeyError);
@@ -1278,7 +1277,7 @@ mod tests {
     use super::checksum::desc_checksum;
     use super::tr::Tr;
     use super::*;
-    use crate::descriptor::key::Wildcard;
+    use crate::descriptor::Wildcard;
     use crate::descriptor::{DescriptorPublicKey, DescriptorXKey};
     use crate::miniscript::satisfy::ElementsSig;
     #[cfg(feature = "compiler")]

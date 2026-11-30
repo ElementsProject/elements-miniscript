@@ -15,7 +15,7 @@ rust-version = "1.74.0"
 compiler = []
 trace = []
 
-serde = ["actual-serde", "bitcoin/serde", "elements/serde"]
+serde = ["actual-serde", "bitcoin/serde", "elements/serde", "bitcoin-miniscript/serde"]
 rand = ["bitcoin/rand"]
 base64 = ["bitcoin/base64", "elements/base64"]
 
