@@ -48,13 +48,11 @@ pub use self::sh::{Sh, ShInner};
 pub use self::sortedmulti::SortedMultiVec;
 
 pub mod checksum;
-mod key;
 pub use self::csfs_cov::{CovError, CovOperations, LegacyCSFSCov, LegacyCovSatisfier};
-pub(crate) use self::key::maybe_fmt_master_id;
-pub use self::key::{
-    ConversionError, DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError,
-    DescriptorMultiXKey, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey,
-    SinglePriv, SinglePub, SinglePubKey, Wildcard,
+pub use bitcoin_miniscript::descriptor::{
+    DefiniteDescriptorKey, DerivPaths, DescriptorKeyParseError, DescriptorMultiXKey,
+    DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, InnerXKey, MalformedKeyDataKind,
+    NonDefiniteKeyError, SinglePriv, SinglePub, SinglePubKey, Wildcard, XKeyNetwork,
 };
 pub use self::tr::{TapLeafScript, TapTree, Tr};
 /// Alias type for a map of public key to secret key
@@ -808,12 +806,6 @@ impl<Pk: MiniscriptKey, T: Extension> ForEachKey<Pk> for Descriptor<Pk, T> {
 }
 
 impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
-    /// Whether or not the descriptor has any wildcards
-    #[deprecated(note = "use has_wildcards instead")]
-    pub fn is_deriveable(&self) -> bool {
-        self.has_wildcard()
-    }
-
     /// Whether or not the descriptor has any wildcards i.e. `/*`.
     pub fn has_wildcard(&self) -> bool {
         self.for_any_key(|key| key.has_wildcard())
@@ -824,32 +816,25 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
     ///
     /// # Errors
     /// - If index ≥ 2^31
+    /// - If the descriptor contains multi-path derivations
+    /// - If deriving a key would go deeper than BIP32's maximum depth of 255
     pub fn at_derivation_index(
         &self,
         index: u32,
-    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, ConversionError> {
+    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, NonDefiniteKeyError> {
         struct Derivator(u32);
 
-        impl Translator<DescriptorPublicKey, DefiniteDescriptorKey, ConversionError> for Derivator {
+        impl Translator<DescriptorPublicKey, DefiniteDescriptorKey, NonDefiniteKeyError> for Derivator {
             fn pk(
                 &mut self,
                 pk: &DescriptorPublicKey,
-            ) -> Result<DefiniteDescriptorKey, ConversionError> {
+            ) -> Result<DefiniteDescriptorKey, NonDefiniteKeyError> {
                 pk.clone().at_derivation_index(self.0)
             }
 
-            translate_hash_clone!(DescriptorPublicKey, DescriptorPublicKey, ConversionError);
+            translate_hash_clone!(DescriptorPublicKey, DescriptorPublicKey, NonDefiniteKeyError);
         }
         self.translate_pk(&mut Derivator(index))
-    }
-
-    #[deprecated(note = "use at_derivation_index instead")]
-    /// Deprecated name for [`Self::at_derivation_index`].
-    pub fn derive(
-        &self,
-        index: u32,
-    ) -> Result<Descriptor<DefiniteDescriptorKey, Ext>, ConversionError> {
-        self.at_derivation_index(index)
     }
 
     /// Convert all the public keys in the descriptor to [`bitcoin::PublicKey`] by deriving them or
@@ -865,7 +850,7 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
     ///     .expect("Valid ranged descriptor");
     /// # let index = 42;
     /// # let secp = Secp256k1::verification_only();
-    /// let derived_descriptor = descriptor.at_derivation_index(index).unwrap().derived_descriptor(&secp).unwrap();
+    /// let derived_descriptor = descriptor.at_derivation_index(index).unwrap().derived_descriptor(&secp);
     /// # assert_eq!(descriptor.derived_descriptor(&secp, index).unwrap(), derived_descriptor);
     /// ```
     ///
@@ -876,13 +861,14 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
     ///
     /// # Errors
     ///
-    /// This function will return an error if hardened derivation is attempted.
+    /// This function will return an error for multi-path descriptors, if hardened derivation is
+    /// attempted, or if deriving a key would go deeper than BIP32's maximum depth of 255.
     pub fn derived_descriptor<C: secp256k1_zkp::Verification>(
         &self,
         secp: &secp256k1_zkp::Secp256k1<C>,
         index: u32,
-    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, ConversionError> {
-        self.at_derivation_index(index)?.derived_descriptor(secp)
+    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, NonDefiniteKeyError> {
+        Ok(self.at_derivation_index(index)?.derived_descriptor(secp))
     }
 
     /// Parse a descriptor that may contain secret keys
@@ -1078,7 +1064,7 @@ impl<Ext: Extension + ParseableExt> Descriptor<DescriptorPublicKey, Ext> {
         secp: &secp256k1_zkp::Secp256k1<C>,
         script_pubkey: &Script,
         range: Range<u32>,
-    ) -> Result<Option<(u32, Descriptor<bitcoin::PublicKey, Ext>)>, ConversionError> {
+    ) -> Result<Option<(u32, Descriptor<bitcoin::PublicKey, Ext>)>, NonDefiniteKeyError> {
         let range = if self.has_wildcard() { range } else { 0..1 };
 
         for i in range {
@@ -1145,7 +1131,7 @@ impl<Ext: Extension> Descriptor<DefiniteDescriptorKey, Ext> {
     /// let secp = secp256k1::Secp256k1::verification_only();
     /// let descriptor = Descriptor::<DescriptorPublicKey>::from_str("eltr(xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ/0/*)")
     ///     .expect("Valid ranged descriptor");
-    /// let result = descriptor.at_derivation_index(0).unwrap().derived_descriptor(&secp).expect("Non-hardened derivation");
+    /// let result = descriptor.at_derivation_index(0).unwrap().derived_descriptor(&secp);
     /// assert_eq!(result.to_string(), "eltr(03cc8a4bc64d897bddc5fbc2f670f7a8ba0b386779106cf1223c6fc5d7cd6fc115)#hr5pt2wj");
     /// ```
     ///
@@ -1155,25 +1141,32 @@ impl<Ext: Extension> Descriptor<DefiniteDescriptorKey, Ext> {
     pub fn derived_descriptor<C: secp256k1::Verification>(
         &self,
         secp: &secp256k1::Secp256k1<C>,
-    ) -> Result<Descriptor<bitcoin::PublicKey, Ext>, ConversionError> {
+    ) -> Descriptor<bitcoin::PublicKey, Ext> {
         struct Derivator<'a, C: secp256k1::Verification>(&'a secp256k1::Secp256k1<C>);
 
         impl<'a, C: secp256k1::Verification>
-            Translator<DefiniteDescriptorKey, bitcoin::PublicKey, ConversionError>
+            Translator<DefiniteDescriptorKey, bitcoin::PublicKey, core::convert::Infallible>
             for Derivator<'a, C>
         {
             fn pk(
                 &mut self,
                 pk: &DefiniteDescriptorKey,
-            ) -> Result<bitcoin::PublicKey, ConversionError> {
-                pk.derive_public_key(self.0)
+            ) -> Result<bitcoin::PublicKey, core::convert::Infallible> {
+                Ok(pk.derive_public_key(self.0))
             }
 
-            translate_hash_clone!(DefiniteDescriptorKey, bitcoin::PublicKey, ConversionError);
+            translate_hash_clone!(
+                DefiniteDescriptorKey,
+                bitcoin::PublicKey,
+                core::convert::Infallible
+            );
         }
 
-        let derived = self.translate_pk(&mut Derivator(secp))?;
-        Ok(derived)
+        match self.translate_pk(&mut Derivator(secp)) {
+            Ok(derived) => derived,
+            // Impossible to hit. The translator's error type is `Infallible`, which has no values.
+            Err(e) => match e {},
+        }
     }
 }
 
@@ -1279,7 +1272,7 @@ mod tests {
     use super::checksum::desc_checksum;
     use super::tr::Tr;
     use super::*;
-    use crate::descriptor::key::Wildcard;
+    use crate::descriptor::Wildcard;
     use crate::descriptor::{DescriptorPublicKey, DescriptorXKey};
     use crate::miniscript::satisfy::ElementsSig;
     #[cfg(feature = "compiler")]
@@ -2010,14 +2003,12 @@ mod tests {
                 .at_derivation_index(index)
                 .unwrap()
                 .derived_descriptor(&secp_ctx)
-                .unwrap()
                 .address(&elements::AddressParams::ELEMENTS)
                 .unwrap();
             let addr_two = desc_two
                 .at_derivation_index(index)
                 .unwrap()
                 .derived_descriptor(&secp_ctx)
-                .unwrap()
                 .address(&elements::AddressParams::ELEMENTS)
                 .unwrap();
             let addr_expected = elements::Address::from_str(raw_addr_expected).unwrap();
@@ -2294,5 +2285,44 @@ pk(03f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8))";
         // We refuse to parse multipath descriptors with a mismatch in the number of derivation paths between keys.
         Descriptor::<DescriptorPublicKey>::from_str("elwsh(andor(pk(tpubDEN9WSToTyy9ZQfaYqSKfmVqmq1VVLNtYfj3Vkqh67et57eJ5sTKZQBkHqSwPUsoSskJeaYnPttHe2VrkCsKA27kUaN9SDc5zhqeLzKa1rr/0'/<0;1>/*),older(10000),pk(tpubD8LYfn6njiA2inCoxwM7EuN3cuLVcaHAwLYeups13dpevd3nHLRdK9NdQksWXrhLQVxcUZRpnp5CkJ1FhE61WRAsHxDNAkvGkoQkAeWDYjV/8/<0;1;2;3;4>/*)))").unwrap_err();
         Descriptor::<DescriptorPublicKey>::from_str("elwsh(andor(pk(tpubDEN9WSToTyy9ZQfaYqSKfmVqmq1VVLNtYfj3Vkqh67et57eJ5sTKZQBkHqSwPUsoSskJeaYnPttHe2VrkCsKA27kUaN9SDc5zhqeLzKa1rr/0'/<0;1;2;3>/*),older(10000),pk(tpubD8LYfn6njiA2inCoxwM7EuN3cuLVcaHAwLYeups13dpevd3nHLRdK9NdQksWXrhLQVxcUZRpnp5CkJ1FhE61WRAsHxDNAkvGkoQkAeWDYjV/8/<0;1;2>/*)))").unwrap_err();
+    }
+
+    // The key types come from rust-miniscript. 
+    // Check that its key checks reach Elements descriptors.
+    // A key deeper than BIP32's maximum depth of 255 fails to parse, and
+    // a one built in code cannot become definite, so nothing can panic deriving from it later.
+    #[test]
+    fn key_depth_limit_through_descriptors() {
+        let xpub = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+        let steps = |n: usize| "/0".repeat(n);
+        let parse = |s: String| Descriptor::<DescriptorPublicKey>::from_str(&s);
+
+        assert!(parse(format!("eltr({xpub}{})", steps(255))).is_ok());
+        assert!(parse(format!("eltr({xpub}{})", steps(256))).is_err());
+        assert!(parse(format!("elwpkh({xpub}{}/*)", steps(254))).is_ok());
+        assert!(parse(format!("elwpkh({xpub}{}/*)", steps(255))).is_err());
+
+        let key = DescriptorPublicKey::XPub(DescriptorXKey {
+            origin: None,
+            xkey: bip32::Xpub::from_str(xpub).unwrap(),
+            derivation_path: vec![bip32::ChildNumber::from(0); 256].into(),
+            wildcard: Wildcard::None,
+        });
+        let desc = Descriptor::<DescriptorPublicKey>::new_tr(key, None).unwrap();
+        assert_eq!(
+            desc.at_derivation_index(0).map(|_| ()),
+            Err(NonDefiniteKeyError::MaximumDepthExceeded)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn descriptor_public_key_serde() {
+        let key = "[abcdef00/0'/1']tpubDBrgjcxBxnXyL575sHdkpKohWu5qHKoQ7TJXKNrYznh5fVEGBv89hA8ENW7A8MFVpFUSvgLqc4Nj1WZcpePX6rrxviVtPowvMuGF5rdT2Vi/2";
+        let public_key = DescriptorPublicKey::from_str(key).unwrap();
+
+        let json = serde_json::to_string(&public_key).unwrap();
+        assert_eq!(json, format!("\"{}\"", key));
+        assert_eq!(serde_json::from_str::<DescriptorPublicKey>(&json).unwrap(), public_key);
     }
 }

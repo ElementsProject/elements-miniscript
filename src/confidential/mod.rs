@@ -22,18 +22,74 @@ pub mod elip151;
 pub mod slip77;
 
 use std::fmt;
+use std::str::FromStr;
 
 use bitcoin::bip32;
+use bitcoin::hex::FromHex;
 use elements::secp256k1_zkp;
 
 use crate::descriptor::checksum::{self, verify_checksum};
 use crate::descriptor::{
-    ConversionError, DefiniteDescriptorKey, DescriptorSecretKey, DescriptorPublicKey,
+    NonDefiniteKeyError, DefiniteDescriptorKey, DescriptorSecretKey, DescriptorPublicKey,
     DescriptorXKey, Wildcard
 };
 use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, CovenantExt, Extension, ParseableExt};
 use crate::{expression, Error, MiniscriptKey, ToPublicKey, TranslatePk, Translator};
+
+/// Writes the fingerprint of the origin, if there is one.
+fn maybe_fmt_master_id(
+    f: &mut fmt::Formatter<'_>,
+    origin: &Option<(bip32::Fingerprint, bip32::DerivationPath)>,
+) -> fmt::Result {
+    if let Some((ref master_id, ref master_deriv)) = *origin {
+        fmt::Formatter::write_str(f, "[")?;
+        for byte in master_id.as_bytes() {
+            write!(f, "{:02x}", byte)?;
+        }
+        fmt_derivation_path(f, master_deriv)?;
+        fmt::Formatter::write_str(f, "]")?;
+    }
+
+    Ok(())
+}
+
+/// Writes a derivation path to the formatter, no leading 'm'
+fn fmt_derivation_path(f: &mut fmt::Formatter<'_>, path: &bip32::DerivationPath) -> fmt::Result {
+    for child in path {
+        write!(f, "/{}", child)?;
+    }
+    Ok(())
+}
+
+/// Parses the view key of a `ct()` descriptor.
+///
+/// A view key is a 64-character hex secret key or an extended private key, either with an optional key origin.
+/// A WIF secret key is not accepted.
+fn parse_view_key(s: &str) -> Result<DescriptorSecretKey, Error> {
+    // rust-miniscript does not export `parse_key_origin`, so only find where the key starts
+    let key_start = if s.starts_with('[') { s.find(']').map_or(0, |end| end + 1) } else { 0 };
+    let (origin_part, key_part) = s.split_at(key_start);
+
+    if key_part.len() == 64 {
+        let bytes = Vec::<u8>::from_hex(key_part)
+            .map_err(|_| Error::Unexpected("Error while parsing a HEX private key".to_owned()))?;
+        let network = bitcoin::network::Network::Bitcoin; // any key works here
+        let sk = bitcoin::PrivateKey::from_slice(&bytes, network)
+            .map_err(|_| Error::Unexpected("Error while parsing a HEX private key".to_owned()))?;
+        // rust-miniscript parses a single key as WIF, so hand it the key in that form and let it parse the origin
+        DescriptorSecretKey::from_str(&format!("{}{}", origin_part, sk.to_wif()))
+            .map_err(|e| Error::Unexpected(e.to_string()))
+    } else {
+        match DescriptorSecretKey::from_str(s) {
+            Ok(DescriptorSecretKey::Single(_)) => {
+                Err(Error::Unexpected("a WIF secret key cannot be a view key".to_owned()))
+            }
+            Ok(sk) => Ok(sk),
+            Err(e) => Err(Error::Unexpected(e.to_string())),
+        }
+    }
+}
 
 /// A description of a blinding key
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -53,7 +109,7 @@ impl fmt::Display for Key {
             Key::Bare(pk) => fmt::Display::fmt(pk, f),
             Key::View(sk) => {
                 if let DescriptorSecretKey::Single(sk) = sk {
-                    crate::descriptor::maybe_fmt_master_id(f, &sk.origin)?;
+                    maybe_fmt_master_id(f, &sk.origin)?;
                     for byte in &sk.key.inner.secret_bytes() {
                         write!(f, "{:02x}", byte)?;
                     }
@@ -81,12 +137,10 @@ impl Key {
                     Err(Error::Unexpected("wildcard blinding key".into()))
                 } else {
                     // Convert into a DefiniteDescriptorKey, note that we are deriving the xpub
-                    // since there is not wildcard.
+                    // since there is not wildcard. This fails for a hardened derivation step.
                     // Consider adding DescriptorPublicKey::to_definite_descriptor
-                    let pk = pk.clone().at_derivation_index(0).expect("single or xpub without wildcards");
-                    // Derive explicitly rather than relying on ToPublicKey::to_public_key,
-                    // which panics on keys with hardened derivation steps.
-                    let pk = pk.derive_public_key(secp)?;
+                    let pk = pk.clone().at_derivation_index(0)?;
+                    let pk = pk.derive_public_key(secp);
                     Ok(bare::tweak_key(secp, spk, &pk))
                 }
             },
@@ -98,7 +152,7 @@ impl Key {
                     if pk.has_wildcard() {
                         Err(Error::Unexpected("wildcard blinding key".into()))
                     } else {
-                        let pk = pk.at_derivation_index(0).expect("single or xprv without wildcards");
+                        let pk = pk.at_derivation_index(0)?;
                         Ok(bare::tweak_key(secp, spk, &pk))
                     }
                 }
@@ -130,7 +184,10 @@ impl<T: Extension + ParseableExt> Descriptor<DescriptorPublicKey, T> {
     ///
     /// # Errors
     /// - If index ≥ 2^31
-    pub fn at_derivation_index(&self, index: u32) -> Result<Descriptor<DefiniteDescriptorKey, T>, ConversionError> {
+    /// - If the descriptor or the blinding key contains multi-path derivations
+    /// - If deriving a key would go deeper than BIP32's maximum depth of 255
+    /// - If the blinding key is an xpub with a hardened derivation step or a hardened wildcard
+    pub fn at_derivation_index(&self, index: u32) -> Result<Descriptor<DefiniteDescriptorKey, T>, NonDefiniteKeyError> {
         let definite_key = match self.key.clone() {
             Key::Slip77(k) => Key::Slip77(k),
             Key::Bare(k) => Key::Bare(k.at_derivation_index(index)?.into_descriptor_public_key()),
@@ -143,12 +200,12 @@ impl<T: Extension + ParseableExt> Descriptor<DescriptorPublicKey, T> {
                         Wildcard::Unhardened => xprv.derivation_path.into_child(
                             bip32::ChildNumber::from_normal_idx(index)
                                 .ok()
-                                .ok_or(ConversionError::HardenedChild)?,
+                                .ok_or(NonDefiniteKeyError::HardenedStep)?,
                         ),
                         Wildcard::Hardened => xprv.derivation_path.into_child(
                             bip32::ChildNumber::from_hardened_idx(index)
                                 .ok()
-                                .ok_or(ConversionError::HardenedChild)?,
+                                .ok_or(NonDefiniteKeyError::HardenedStep)?,
                         ),
                     };
                     DescriptorSecretKey::XPrv(DescriptorXKey {
@@ -158,7 +215,7 @@ impl<T: Extension + ParseableExt> Descriptor<DescriptorPublicKey, T> {
                         wildcard: Wildcard::None,
                     })
                 },
-                DescriptorSecretKey::MultiXPrv(_) => return Err(ConversionError::MultiKey),
+                DescriptorSecretKey::MultiXPrv(_) => return Err(NonDefiniteKeyError::Multipath),
             }),
         };
         let definite_descriptor = self.descriptor.at_derivation_index(index)?;
@@ -250,7 +307,7 @@ impl_from_str!(
                 ("slip77", _, _) => return Err(Error::BadDescriptor(
                     "slip77() must have exactly one argument".to_owned()
                 )),
-                _ => expression::terminal(keyexpr, |s: &str| DescriptorSecretKey::from_str_inner(s, true)).map(Key::View)
+                _ => expression::terminal(keyexpr, parse_view_key).map(Key::View)
                 .or_else(|_| expression::terminal(keyexpr, DescriptorPublicKey::from_str).map(Key::Bare))?,
             },
             descriptor: crate::Descriptor::from_tree(desc)?,
@@ -261,7 +318,7 @@ impl_from_str!(
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
-
+    use bitcoin::hex::DisplayHex;
     use elements::Address;
 
     use super::*;
@@ -487,7 +544,7 @@ mod tests {
             ),
             (
                 "ct(L3jXxwef3fpB7hcrFozcWgHeJCPSAFiZ1Ji2YJMPxceaGvy3PC1q,elwpkh(03774eec7a3d550d18e9f89414152025b3b0ad6a342b19481f702d843cff06dfc4))#gcy6hcfz",
-                "unexpected «Key too short (<66 char), doesn't match any format»",
+                "unexpected «key too short»",
             ),
         ];
 
@@ -560,6 +617,41 @@ mod tests {
     }
 
     #[test]
+    fn view_key_forms() {
+        let pk = "021a8fb6bd5a653b021b98a2a785725b8ddacfe3687bc043aa7f4d25d3a48d40b5";
+        let parse = |key: &str| {
+            Descriptor::<DescriptorPublicKey>::from_str(&format!("ct({key},elwpkh({pk}))"))
+        };
+
+        // A hex secret key and an extended private key are view keys
+        let hex = "ab16855a17319477d4283fe5c29cc7d047f81e8ffb199e20d9be1bc31a751c4c";
+        assert!(matches!(parse(hex).unwrap().key, Key::View(DescriptorSecretKey::Single(_))));
+        let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi/0";
+        assert!(matches!(parse(xprv).unwrap().key, Key::View(DescriptorSecretKey::XPrv(_))));
+
+        // A WIF secret key is not a view key, and it is not a public key either, with or without an origin
+        let wif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn";
+        assert!(parse(wif).is_err());
+        assert!(parse(&format!("[d34db33f/0h]{wif}")).is_err());
+
+        // The origin of a hex view key is kept and displayed
+        let with_origin = format!("[d34db33f/0h]{hex}");
+        let desc = parse(&with_origin).unwrap();
+        assert!(matches!(
+            desc.key,
+            Key::View(DescriptorSecretKey::Single(ref sk)) if sk.origin.is_some()
+        ));
+        assert!(desc.to_string().starts_with(&format!("ct([d34db33f/0']{hex},")));
+
+        // An ELIP-151 view key is the same key as its hex form, with the same flags
+        let xpub = "xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8";
+        let elip151 = Descriptor::<DescriptorPublicKey>::from_str(&format!("ct(elip151,elwpkh({xpub}/*))")).unwrap();
+        let Key::View(DescriptorSecretKey::Single(ref sk)) = elip151.key else { panic!("view key") };
+        let hex = sk.key.inner.secret_bytes().to_lower_hex_string();
+        assert_eq!(parse(&hex).unwrap().key, elip151.key);
+    }
+
+    #[test]
     fn view_xonly_pubkey_descriptor() {
         // View keys are 64 hex chars, but also x-only public keys are 64 hex chars
         let view_key = "ab16855a17319477d4283fe5c29cc7d047f81e8ffb199e20d9be1bc31a751c4c";
@@ -572,9 +664,9 @@ mod tests {
         assert!(matches!(desc.key, Key::View(_)));
     }
 
-    // A blinding key with a hardened derivation step cannot be derived from an xpub. This
-    // must be reported as an error rather than panicking in `ToPublicKey::to_public_key`,
-    // which unwraps the `ConversionError` returned by `derive_public_key`.
+    // A blinding key with a hardened derivation step cannot be derived from an xpub, so it
+    // cannot become a `DefiniteDescriptorKey`.
+    // Computing the address must report this as an error rather than panic.
     #[test]
     fn descriptor_hardened_blinding_key() {
         let secp = secp256k1_zkp::Secp256k1::new();
@@ -592,27 +684,22 @@ mod tests {
 
         assert!(matches!(
             desc.address(&secp, params).unwrap_err(),
-            Error::Conversion(ConversionError::HardenedChild)
+            Error::NonDefiniteKey(NonDefiniteKeyError::HardenedStep)
         ));
     }
 
-    // Same case, reached through `at_derivation_index` on a hardened wildcard blinding
-    // key: the wildcard is replaced by a hardened child, which the xpub cannot derive.
+    // Same case for a hardened wildcard blinding key.
+    // `at_derivation_index` replaces the wildcard by a hardened child, which the xpub cannot derive, and reports the error.
     #[test]
     fn descriptor_hardened_wildcard_blinding_key() {
-        let secp = secp256k1_zkp::Secp256k1::new();
-        let params = &elements::AddressParams::LIQUID;
-
         let xpub = "xpub661MyMwAqRbcEcT9W98HZP2kFzyzQQZkYnrRnrM8uD8kH8kSeFoQHq1x2iihLgC6PXGy5LrjCL66uSNhJ8pwjfx2rMUTLWuRMns2EG9xnjs";
         let desc_str = format!("ct({}/*h,elwpkh({}/*))", xpub, xpub);
 
         let desc = Descriptor::<DescriptorPublicKey, NoExt>::from_str(&desc_str).unwrap();
-        let definite_desc = desc.at_derivation_index(1).unwrap();
-
-        assert!(matches!(
-            definite_desc.address(&secp, params).unwrap_err(),
-            Error::Conversion(ConversionError::HardenedChild)
-        ));
+        assert_eq!(
+            desc.at_derivation_index(1).unwrap_err(),
+            NonDefiniteKeyError::HardenedStep
+        );
     }
 
     #[test]
