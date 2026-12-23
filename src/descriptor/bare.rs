@@ -13,7 +13,7 @@ use core::fmt;
 use elements::{self, script, secp256k1_zkp, Script};
 
 use super::ELMTS_STR;
-use crate::descriptor::checksum::{self, verify_checksum};
+use crate::descriptor::checksum;
 use crate::expression::{self, FromTree};
 use crate::miniscript::context::ScriptContext;
 use crate::policy::{semantic, Liftable};
@@ -173,8 +173,7 @@ impl_from_str!(
     Bare<Pk>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Self::from_tree(top.root())
     }
 );
@@ -363,8 +362,7 @@ impl_from_str!(
     Pkh<Pk>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Self::from_tree(top.root())
     }
 );

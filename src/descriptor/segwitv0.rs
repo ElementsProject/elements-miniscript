@@ -12,7 +12,6 @@ use std::str::FromStr;
 
 use elements::{self, secp256k1_zkp, Address, Script};
 
-use super::checksum::verify_checksum;
 use super::{SortedMultiVec, ELMTS_STR};
 use crate::descriptor::checksum;
 use crate::expression::{self, FromTree};
@@ -301,8 +300,7 @@ impl_from_str!(
     Wsh<Pk>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Wsh::<Pk>::from_tree(top.root())
     }
 );
@@ -535,8 +533,7 @@ impl_from_str!(
     Wpkh<Pk>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Self::from_tree(top.root())
     }
 );

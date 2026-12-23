@@ -12,7 +12,6 @@ use core::fmt;
 
 use elements::{self, script, secp256k1_zkp, Script};
 
-use super::checksum::verify_checksum;
 use super::{SortedMultiVec, Wpkh, Wsh, ELMTS_STR};
 use crate::descriptor::checksum;
 use crate::expression::{self, FromTree};
@@ -120,8 +119,7 @@ impl_from_str!(
     Sh<Pk>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Self::from_tree(top.root())
     }
 );
