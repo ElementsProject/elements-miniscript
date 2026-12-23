@@ -215,6 +215,14 @@ pub fn from_txdata<'txin, Ext: ParseableExt>(
             match wit_stack.pop() {
                 Some(elem) => {
                     if let Some((pk, ms)) = cov_components_from_stackelem(&elem) {
+                        let scripthash = sha256::Hash::hash(elem.as_push()?);
+                        if *spk
+                            != elements::Script::new_v0_wsh(
+                                &elements::WScriptHash::from_byte_array(scripthash.to_byte_array()),
+                            )
+                        {
+                            return Err(Error::IncorrectWScriptHash);
+                        }
                         let script_code =
                             script::Builder::new().post_codesep_script().into_script();
                         return Ok((Inner::CovScript(pk, ms), wit_stack, Some(script_code)));
@@ -971,5 +979,25 @@ mod tests {
         assert_eq!(inner, Inner::Script(miniscript, ScriptType::ShWsh));
         assert_eq!(stack, Stack::from(vec![]));
         assert_eq!(script_code, Some(witness_script));
+    }
+
+    #[test]
+    fn script_cov_wsh_hash_check() {
+        let fixed = fixed_test_data();
+        let ms = Miniscript::<bitcoin::PublicKey, Segwitv0, NoExt>::from_str_insane("1").unwrap();
+        let witness_script = LegacyCSFSCov::new(fixed.pk_comp, ms.clone())
+            .unwrap()
+            .encode();
+        let wit_stack = vec![witness_script.to_bytes()];
+        let blank = Script::new();
+
+        let wrong_spk = Script::new_v0_wsh(&ms.encode().wscript_hash());
+        assert!(matches!(
+            from_txdata::<NoExt>(&wrong_spk, &blank, &wit_stack),
+            Err(Error::IncorrectWScriptHash)
+        ));
+
+        let right_spk = Script::new_v0_wsh(&witness_script.wscript_hash());
+        assert!(from_txdata::<NoExt>(&right_spk, &blank, &wit_stack).is_ok());
     }
 }
