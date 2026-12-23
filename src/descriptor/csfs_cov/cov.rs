@@ -464,7 +464,7 @@ impl<Pk: MiniscriptKey, Ext: Extension> ForEachKey<Pk> for LegacyCSFSCov<Pk, Ext
     where
         Pk: 'a,
     {
-        pred(&self.pk) && self.ms.for_any_key(pred)
+        pred(&self.pk) && self.ms.for_each_key(pred)
     }
 }
 

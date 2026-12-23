@@ -74,7 +74,7 @@ mod tests {
     use crate::extensions::{CovExtArgs, CovenantExt, NoExtParam};
     use crate::interpreter::SatisfiedConstraint;
     use crate::util::{count_non_push_opcodes, witness_size};
-    use crate::{interpreter, Descriptor, ElementsSig, Error, Interpreter, Satisfier};
+    use crate::{interpreter, Descriptor, DescriptorPublicKey, ElementsSig, Error, ForEachKey, Interpreter, Satisfier};
 
     const BTC_ASSET: [u8; 32] = [
         0x23, 0x0f, 0x4f, 0x5d, 0x4b, 0x7c, 0x6f, 0xa8, 0x45, 0x80, 0x6e, 0xe4, 0xf6, 0x77, 0x13,
@@ -96,6 +96,36 @@ mod tests {
         string_rtt("elcovwsh(A,and_v(v:pk(B),pk(C)))");
         string_rtt("elcovwsh(A,thresh(2,l:ver_eq(1),s:pk(C),s:pk(B)))");
         string_rtt("elcovwsh(A,outputs_pref(01020304))");
+    }
+
+    #[test]
+    fn cov_for_each_key() {
+        let desc = Descriptor::<String>::from_str("elcovwsh(A,multi(2,B,C))").unwrap();
+        let mut seen = Vec::new();
+        assert!(desc.for_each_key(|k| {
+            seen.push(k.as_str());
+            true
+        }));
+        assert_eq!(seen, vec!["A", "B", "C"]);
+        assert!(desc.for_any_key(|k| k == "C"));
+
+        let keyless =
+            Descriptor::<String>::from_str("elcovwsh(A,outputs_pref(01020304))").unwrap();
+        assert!(keyless.for_any_key(|k| k == "A"));
+        assert!(!keyless.for_any_key(|k| k == "Z"));
+
+        let xpub = "tpubD6NzVbkrYhZ4WaWSyoBvQwbpLkojyoTZPRsgXELWz3Popb3qkjcJyJUGLnL4qHHoQvao8ESaAstxYSnhyswJ76uZPStJRJCTKvosUCJZL5B";
+        assert!(Descriptor::<DescriptorPublicKey>::from_str(&format!(
+            "elcovwsh({xpub}/0,pk({xpub}/*))"
+        ))
+        .unwrap()
+        .has_wildcard());
+        assert!(matches!(
+            Descriptor::<DescriptorPublicKey>::from_str(&format!(
+                "elcovwsh({xpub}/<0;1>/*,pk({xpub}/2/<0;1;2>/*))"
+            )),
+            Err(Error::MultipathDescLenMismatch)
+        ));
     }
 
     fn script_rtt(desc_str: &str) {
