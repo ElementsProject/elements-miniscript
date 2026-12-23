@@ -23,6 +23,7 @@
 - `DescriptorSecretKey::to_public` converts a multi-xpriv whose hardened steps are shared by all its paths, so `Descriptor::parse_descriptor` accepts such keys.
 - A WIF secret key and a hex `ct()` view key keep their key origin, which was previously dropped.
 - Add a `parse_descriptor_definite` fuzz target.
+- `Bare::from_str` parses `el`-prefixed bare descriptors such as `elpk(A)`. It previously stripped two bytes before checking for `el`, so it rejected `elpk(A)`, accepted `elelpk(A)` and panicked on inputs shorter than two bytes.
 
 # 0.5.0 - Sep 20, 2026
 
