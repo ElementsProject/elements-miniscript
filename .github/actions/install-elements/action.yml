@@ -1,0 +1,23 @@
+name: Install Elements
+description: Downloads an Elements release, checks its SHA-256 and sets ELEMENTSD_EXE for bitcoind-tests
+runs:
+  using: "composite"
+  steps:
+    - name: Install Elements
+      shell: bash
+      env:
+        ELEMENTS_VERSION: "23.3.4"
+        # From SHA256SUMS of the elements-23.3.4 release.
+        ELEMENTS_SHA256: "a758151ace3f21008ab162067ffce9e0e526a1b5d55995e2c30d9cd7ccda41a0"
+      run: |
+        set -euo pipefail
+        archive="elements-${ELEMENTS_VERSION}-x86_64-linux-gnu.tar.gz"
+        dir="${RUNNER_TEMP}/elements"
+        mkdir -p "$dir"
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+          --output "$dir/$archive" \
+          "https://github.com/ElementsProject/elements/releases/download/elements-${ELEMENTS_VERSION}/${archive}"
+        echo "${ELEMENTS_SHA256}  $dir/$archive" | sha256sum --check
+        tar -xzf "$dir/$archive" -C "$dir"
+        "$dir/elements-${ELEMENTS_VERSION}/bin/elementsd" --version | sed -n '1p'
+        echo "ELEMENTSD_EXE=$dir/elements-${ELEMENTS_VERSION}/bin/elementsd" >> "$GITHUB_ENV"

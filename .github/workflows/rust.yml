@@ -43,6 +43,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: "Set dependencies"
         run: cp Cargo-latest.lock Cargo.lock
+      - name: "Install Elements"
+        uses: ./.github/actions/install-elements
       - name: "Run test script"
         run: ./maintainer-tools/ci/run_task.sh stable
 
@@ -63,6 +65,8 @@ jobs:
           toolchain: ${{ needs.Prepare.outputs.nightly_version }}
       - name: "Set dependencies"
         run: cp Cargo-latest.lock Cargo.lock
+      - name: "Install Elements"
+        uses: ./.github/actions/install-elements
       - name: "Run test script"
         run: ./maintainer-tools/ci/run_task.sh nightly
 
@@ -83,6 +87,8 @@ jobs:
           toolchain: ${{ needs.Prepare.outputs.msrv_version }}
       - name: "Set dependencies"
         run: cp Cargo-latest.lock Cargo.lock
+      - name: "Install Elements"
+        uses: ./.github/actions/install-elements
       - name: "Run test script"
         run: ./maintainer-tools/ci/run_task.sh msrv
 
