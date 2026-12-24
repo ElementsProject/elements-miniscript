@@ -23,6 +23,9 @@
 - `DescriptorSecretKey::to_public` converts a multi-xpriv whose hardened steps are shared by all its paths, so `Descriptor::parse_descriptor` accepts such keys.
 - A WIF secret key and a hex `ct()` view key keep their key origin, which was previously dropped.
 - Add a `parse_descriptor_definite` fuzz target.
+- Fix `ForEachKey` for `LegacyCSFSCov` and `Descriptor::LegacyCSFSCov` so that it visits the covenant key and every key in the script. Wildcard detection and the multipath length check now cover `elcovwsh`.
+- `ct(elip151,...)` and `Key::from_elip151` return errors instead of panicking on hardened derivation steps, excessive depth, or unequal multipath counts [#107](https://github.com/ElementsProject/elements-miniscript/issues/107).
+- `ct()` descriptor parsing checks BIP-389 multipath lengths across blinding and script keys, and deep view keys return `Error::Unexpected` instead of panicking.
 
 # 0.5.0 - Sep 20, 2026
 

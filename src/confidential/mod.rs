@@ -35,7 +35,7 @@ use crate::descriptor::{
 };
 use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, CovenantExt, Extension, ParseableExt};
-use crate::{expression, Error, MiniscriptKey, ToPublicKey, TranslatePk, Translator};
+use crate::{expression, Error, ForEachKey, MiniscriptKey, ToPublicKey, TranslatePk, Translator};
 
 /// Writes the fingerprint of the origin, if there is one.
 fn maybe_fmt_master_id(
@@ -148,7 +148,11 @@ impl Key {
                 if sk.is_multipath() {
                     Err(Error::Unexpected("multipath blinding key".into()))
                 } else {
-                    let pk = sk.to_public(secp).expect("single or xprv");
+                    // This fails for an xprv built without parsing whose hardened steps go
+                    // deeper than BIP32 allows.
+                    let pk = sk
+                        .to_public(secp)
+                        .map_err(|e| Error::Unexpected(e.to_string()))?;
                     if pk.has_wildcard() {
                         Err(Error::Unexpected("wildcard blinding key".into()))
                     } else {
@@ -171,6 +175,23 @@ pub struct Descriptor<Pk: MiniscriptKey, T: Extension = CovenantExt<CovExtArgs>>
 }
 
 impl<Pk: MiniscriptKey, T: Extension> Descriptor<Pk, T> {
+    fn check_parsed_multipath_lengths(&self) -> Result<(), Error> {
+        let mut len = match &self.key {
+            Key::Bare(DescriptorPublicKey::MultiXPub(k)) => Some(k.derivation_paths.paths().len()),
+            Key::View(DescriptorSecretKey::MultiXPrv(k)) => Some(k.derivation_paths.paths().len()),
+            _ => None,
+        };
+        let same_len = self.descriptor.for_each_key(|pk| match pk.num_der_paths() {
+            0 | 1 => true, // shared by all paths
+            n => *len.get_or_insert(n) == n,
+        });
+        if same_len {
+            Ok(())
+        } else {
+            Err(Error::MultipathDescLenMismatch)
+        }
+    }
+
     /// Sanity checks for the underlying descriptor.
     pub fn sanity_check(&self) -> Result<(), Error> {
         self.descriptor.sanity_check()?;
@@ -297,7 +318,7 @@ impl_from_str!(
 
         expression::verify_round_parens(keyexpr)?;
         let mut keyargs = keyexpr.children();
-        Ok(Descriptor {
+        let ct_desc = Descriptor {
             key: match (keyexpr.name(), keyargs.next(), keyargs.next()) {
                 ("elip151", None, None) => {
                     let d = crate::Descriptor::<DescriptorPublicKey>::from_tree(desc)?;
@@ -311,7 +332,12 @@ impl_from_str!(
                 .or_else(|_| expression::terminal(keyexpr, DescriptorPublicKey::from_str).map(Key::Bare))?,
             },
             descriptor: crate::Descriptor::from_tree(desc)?,
-        })
+        };
+
+        // `from_tree` skips the BIP389 check done by `crate::Descriptor::from_str`.
+        ct_desc.check_parsed_multipath_lengths()?;
+
+        Ok(ct_desc)
     }
 );
 
@@ -700,6 +726,48 @@ mod tests {
             desc.at_derivation_index(1).unwrap_err(),
             NonDefiniteKeyError::HardenedStep
         );
+    }
+
+    #[test]
+    fn descriptor_too_deep_view_key() {
+        let xprv = "xprv9s21ZrQH143K28NgQ7bHCF61hy9VzwquBZvpzTwXLsbmQLRJ6iV9k2hUBRt5qzmBaSpeMj5LdcsHaXJvM7iFEivPryRcL8irN7Na9p65UUb";
+        let mut desc = Descriptor::<DefiniteDescriptorKey>::from_str(&format!(
+            "ct({xprv}/0h,elwpkh(03774eec7a3d550d18e9f89414152025b3b0ad6a342b19481f702d843cff06dfc4))"
+        ))
+        .unwrap();
+        let Key::View(DescriptorSecretKey::XPrv(ref mut key)) = desc.key else {
+            panic!("expected an xprv view key");
+        };
+        key.xkey.depth = 255;
+
+        assert!(matches!(
+            desc.address(&secp256k1_zkp::Secp256k1::new(), &elements::AddressParams::LIQUID),
+            Err(Error::Unexpected(_))
+        ));
+    }
+
+    #[test]
+    fn ct_multipath_length_mismatch() {
+        let xprv = "xprv9s21ZrQH143K28NgQ7bHCF61hy9VzwquBZvpzTwXLsbmQLRJ6iV9k2hUBRt5qzmBaSpeMj5LdcsHaXJvM7iFEivPryRcL8irN7Na9p65UUb";
+        let xpub = "xpub661MyMwAqRbcEcT9W98HZP2kFzyzQQZkYnrRnrM8uD8kH8kSeFoQHq1x2iihLgC6PXGy5LrjCL66uSNhJ8pwjfx2rMUTLWuRMns2EG9xnjs";
+        let slip77 = "slip77(b2396b3ee20509cdb64fe24180a14a72dbd671728eaa49bac69d2bdecb5f5a04)";
+
+        for (a, b) in [("<0;1>", "<0;1;2>"), ("<0;1;2>", "<0;1>")] {
+            for desc in [
+                format!("ct({slip77},elwsh(multi(2,{xpub}/{a}/*,{xpub}/0/{b}/*)))"),
+                format!("ct({xpub}/{a}/*,elwpkh({xpub}/{b}/*))"),
+                format!("ct({xprv}/{a}/*,elwpkh({xpub}/{b}/*))"),
+            ] {
+                assert!(matches!(
+                    Descriptor::<DescriptorPublicKey>::from_str(&desc),
+                    Err(Error::MultipathDescLenMismatch)
+                ));
+            }
+        }
+        assert!(Descriptor::<DescriptorPublicKey>::from_str(&format!(
+            "ct({xpub}/<0;1>/*,elwpkh({xpub}/<2;3>/*))"
+        ))
+        .is_ok());
     }
 
     #[test]

@@ -798,7 +798,7 @@ impl<Pk: MiniscriptKey, T: Extension> ForEachKey<Pk> for Descriptor<Pk, T> {
             Descriptor::Wpkh(ref wpkh) => wpkh.for_each_key(pred),
             Descriptor::Wsh(ref wsh) => wsh.for_each_key(pred),
             Descriptor::Sh(ref sh) => sh.for_each_key(pred),
-            Descriptor::LegacyCSFSCov(ref cov) => cov.for_any_key(pred),
+            Descriptor::LegacyCSFSCov(ref cov) => cov.for_each_key(pred),
             Descriptor::Tr(ref tr) => tr.for_each_key(pred),
             Descriptor::TrExt(ref tr) => tr.for_each_key(pred),
         }
