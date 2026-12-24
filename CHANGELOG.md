@@ -23,6 +23,9 @@
 - `DescriptorSecretKey::to_public` converts a multi-xpriv whose hardened steps are shared by all its paths, so `Descriptor::parse_descriptor` accepts such keys.
 - A WIF secret key and a hex `ct()` view key keep their key origin, which was previously dropped.
 - Add a `parse_descriptor_definite` fuzz target.
+- `Bare::from_str` parses `el`-prefixed bare descriptors such as `elpk(A)`. It previously stripped two bytes before checking for `el`, so it rejected `elpk(A)`, accepted `elelpk(A)` and panicked on inputs shorter than two bytes.
+- Descriptor parsing uses rust-miniscript's checksum rules, including for `ct()`, `pegin()` and `legacy_pegin()`. The text after the last `#` is the checksum, and it covers everything before that `#`. Previously the first `#` separated the descriptor from its checksum.
+- Breaking: `descriptor::checksum` re-exports `Engine`, `Formatter`, `verify_checksum` and `Error` from rust-miniscript. This introduces three breaking changes. `desc_checksum` is removed in favour of `Engine::new()`, `Engine::input` and `Engine::checksum`. `Engine::input` now returns `checksum::Error` on failure. Descriptor checksum failures now return rust-miniscript parse errors in `Error::BtcError` instead of `Error::BadDescriptor`.
 
 # 0.5.0 - Sep 20, 2026
 

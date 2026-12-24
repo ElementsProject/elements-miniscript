@@ -9,7 +9,6 @@ use elements::taproot::{
 };
 use elements::{self, opcodes, secp256k1_zkp, Script};
 
-use super::checksum::verify_checksum;
 use super::ELMTS_STR;
 use crate::descriptor::checksum;
 use crate::expression::{self, FromTree, Parens};
@@ -584,8 +583,7 @@ impl_from_str!(
     => Ext; Extension,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         Self::from_tree(top.root())
     }
 );

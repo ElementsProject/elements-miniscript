@@ -49,7 +49,7 @@ use elements::{self, script, secp256k1_zkp, Script};
 
 use super::super::ELMTS_STR;
 use super::{CovError, CovOperations};
-use crate::descriptor::checksum::{self, verify_checksum};
+use crate::descriptor::checksum;
 use crate::expression::{self, FromTree};
 use crate::extensions::ParseableExt;
 use crate::miniscript::lex::{lex, Token as Tk, TokenIter};
@@ -338,8 +338,7 @@ impl_from_str!(
     type Err = Error;,
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let desc_str = verify_checksum(s)?;
-        let top = expression::Tree::from_str(desc_str)?;
+        let top = expression::Tree::from_str(s)?;
         LegacyCSFSCov::<Pk, Ext>::from_tree(top.root())
     }
 );

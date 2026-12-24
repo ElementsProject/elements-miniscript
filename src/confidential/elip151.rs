@@ -102,7 +102,7 @@ impl<T: Extension + ParseableExt> ConfidentialDescriptor<DescriptorPublicKey, T>
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::descriptor::checksum::desc_checksum;
+    use crate::descriptor::checksum::Engine;
     use bitcoin::hashes::{sha256, HashEngine, sha256t::Tag};
     use std::str::FromStr;
 
@@ -132,7 +132,9 @@ mod test {
         if desc.find('#').is_some() {
             desc.into()
         } else {
-            format!("{}#{}", desc, desc_checksum(desc).unwrap())
+            let mut eng = Engine::new();
+            eng.input(desc).unwrap();
+            format!("{}#{}", desc, eng.checksum())
         }
     }
 

@@ -28,10 +28,9 @@ use bitcoin::bip32;
 use bitcoin::hex::FromHex;
 use elements::secp256k1_zkp;
 
-use crate::descriptor::checksum::{self, verify_checksum};
 use crate::descriptor::{
-    NonDefiniteKeyError, DefiniteDescriptorKey, DescriptorSecretKey, DescriptorPublicKey,
-    DescriptorXKey, Wildcard
+    checksum, DefiniteDescriptorKey, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey,
+    NonDefiniteKeyError, Wildcard,
 };
 use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, CovenantExt, Extension, ParseableExt};
@@ -278,8 +277,7 @@ impl_from_str!(
     Descriptor<Pk, T>,
     type Err = Error;,
     fn from_str(s: &str) -> Result<Descriptor<Pk, T>, Error> {
-        let desc_str = verify_checksum(s)?;
-        let tree = expression::Tree::from_str(desc_str)?;
+        let tree = expression::Tree::from_str(s)?;
         let top = tree.root();
 
         if top.name() != "ct" {
@@ -520,7 +518,7 @@ mod tests {
         let bad_strs = vec![
             (
                 "ct(slip77(b2396b3ee20509cdb64fe24180a14a72dbd671728eaa49bac69d2bdecb5f5a04),elsh(wpkh(03774eec7a3d550d18e9f89414152025b3b0ad6a342b19481f702d843cff06dfc4)))#xxxxxxxx",
-                "Invalid descriptor: Invalid checksum 'xxxxxxxx', expected 'qgjmm4as'",
+                " Bitcoin Miniscript Error invalid checksum xxxxxxxx; expected qgjmm4as",
             ),
             (
                 "ct(slip77(b2396b3ee20509cdb64fe24180a14a72dbd671728eaa49bac69d2bdecb5f5a04,b2396b3ee20509cdb64fe24180a14a72dbd671728eaa49bac69d2bdecb5f5a04),elsh(wpkh(03774eec7a3d550d18e9f89414152025b3b0ad6a342b19481f702d843cff06dfc4)))#qs64ccxw",

@@ -25,7 +25,7 @@ use bitcoin::WitnessVersion;
 use elements::{secp256k1_zkp as secp256k1, secp256k1_zkp, Script, TxIn};
 use {bitcoin, elements};
 
-use self::checksum::verify_checksum;
+use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, ExtParam, ParseableExt};
 use crate::miniscript::{Legacy, Miniscript, Segwitv0};
 use crate::{
@@ -1197,23 +1197,16 @@ impl_from_str!(
                 "Not an Elements Descriptor",
             )));
         }
-        // eltr is parsed without extensions first, and then with the extension
-        // type T. Tr::from_str will check the checksum
-        // match "tr(" to handle more extensibly
-        let desc = if s.starts_with(&format!("{}tr", ELMTS_STR)) {
-            // First try parsing without extensions
-            match Tr::<Pk, NoExt>::from_str(s) {
+        let tree = expression::Tree::from_str(s)?;
+        let top = tree.root();
+        // Reuse the verified tree when retrying eltr with extensions.
+        let desc = if s.starts_with("eltr") {
+            match Tr::<Pk, NoExt>::from_tree(top) {
                 Ok(tr) => Descriptor::Tr(tr),
-                Err(_) => {
-                    // Try parsing with extensions
-                    let tr = Tr::<Pk, T>::from_str(s)?;
-                    Descriptor::TrExt(tr)
-                }
+                Err(_) => Descriptor::TrExt(Tr::from_tree(top)?),
             }
         } else {
-            let desc_str = verify_checksum(s)?;
-            let top = expression::Tree::from_str(desc_str)?;
-            expression::FromTree::from_tree(top.root())?
+            Self::from_tree(top)?
         };
 
         if desc.multipath_length_mismatch() {
@@ -1269,7 +1262,7 @@ mod tests {
     use elements::script::Instruction;
     use elements::{opcodes, script, Sequence};
 
-    use super::checksum::desc_checksum;
+    use super::checksum::Engine;
     use super::tr::Tr;
     use super::*;
     use crate::descriptor::Wildcard;
@@ -1287,14 +1280,9 @@ mod tests {
         let desc = Descriptor::<String>::from_str(s).unwrap();
         let output = desc.to_string();
         let normalize_aliases = s.replace("c:pk_k(", "pk(").replace("c:pk_h(", "pkh(");
-        assert_eq!(
-            format!(
-                "{}#{}",
-                &normalize_aliases,
-                desc_checksum(&normalize_aliases).unwrap()
-            ),
-            output
-        );
+        let mut eng = Engine::new();
+        eng.input(&normalize_aliases).unwrap();
+        assert_eq!(format!("{}#{}", normalize_aliases, eng.checksum()), output);
     }
 
     // helper function to create elements txin from scriptsig and witness
@@ -2048,9 +2036,10 @@ mod tests {
         // https://github.com/bitcoin/bitcoin/blob/7ae86b3c6845873ca96650fc69beb4ae5285c801/src/test/descriptor_tests.cpp#L355-L360
         macro_rules! check_invalid_checksum {
             ($secp: ident,$($desc: expr),*) => {
+                use bitcoin_miniscript::{ParseError, ParseTreeError};
                 $(
                     match Descriptor::<_, NoExt>::parse_descriptor($secp, $desc) {
-                        Err(Error::BadDescriptor(_)) => {},
+                        Err(Error::BtcError(bitcoin_miniscript::Error::Parse(ParseError::Tree(ParseTreeError::Checksum(_))))) => {},
                         Err(e) => panic!("Expected bad checksum for {}, got '{}'", $desc, e),
                         _ => panic!("Invalid checksum treated as valid: {}", $desc),
                     };
