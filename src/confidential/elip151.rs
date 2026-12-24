@@ -27,7 +27,7 @@ use elements::script::Builder;
 use crate::confidential::{Descriptor as ConfidentialDescriptor, Key};
 use crate::descriptor::{DescriptorSecretKey, SinglePriv};
 use crate::extensions::{Extension, ParseableExt};
-use crate::{Descriptor as OrdinaryDescriptor, DescriptorPublicKey, Error};
+use crate::{Descriptor as OrdinaryDescriptor, DescriptorPublicKey, Error, ForEachKey};
 
 sha256t_hash_newtype! {
     pub struct Elip151Tag = hash_str("Deterministic-View-Key/1.0");
@@ -46,20 +46,31 @@ impl Key {
             ));
         }
 
-        // Handle multi-path
-        let script_pubkeys: Vec<_> = descriptor
+        // `into_single_descriptors` takes the path count from the first `MultiXPub` and can drop
+        // the extra paths of a later one, which would silently give a different view key.
+        let mut len = None;
+        if !descriptor.for_each_key(|key| match key {
+            DescriptorPublicKey::MultiXPub(key) => {
+                let n = key.derivation_paths.paths().len();
+                *len.get_or_insert(n) == n
+            }
+            _ => true,
+        }) {
+            return Err(Error::MultipathDescLenMismatch);
+        }
+
+        let script_pubkeys = descriptor
             .clone()
-            .into_single_descriptors()
-            .expect("valid descriptor")
+            .into_single_descriptors()?
             .iter()
             .map(|descriptor| {
-                // Remove wildcards
+                // Remove wildcards. This fails for a hardened derivation step or wildcard, and for
+                // a key deeper than BIP32 allows.
                 descriptor
                     .at_derivation_index((1 << 31) - 1)
-                    .expect("index not hardened, not multi-path")
-                    .script_pubkey()
+                    .map(|definite| definite.script_pubkey())
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
 
         let mut eng = Elip151Hash::engine();
         for script_pubkey in script_pubkeys {
@@ -216,5 +227,76 @@ mod test {
             */
         }
 
+    }
+
+    #[test]
+    fn elip151_invalid_descriptors() {
+        use crate::descriptor::NonDefiniteKeyError;
+        use crate::expression::{self, FromTree};
+
+        let a = "tpubDCRMaF33e44pcJj534LXVhFbHibPbJ5vuLhSSPFAw57kYURv4tzXFL6LSnd78bkjqdmE3USedkbpXJUPA1tdzKfuYSL7PianceqAhwL2UkA";
+        let b = "tpubDC2Q4xK4XH72GM7MowNuajyWVbigRLBWKswyP5T88hpPwu5nGqJWnda8zhJEFt71av73Hm8mUMMFSz9acNVzz8b1UbdSHCDXKTbSv5eEytu";
+
+        for desc in [
+            format!("ct(elip151,elwpkh({a}/*h))"),
+            format!("ct(elip151,elwsh(multi(2,{a}/<0';7>/*,{b}/<0;1>/*)))"),
+            format!("ct(elip151,elcovwsh({a}/*h,pk({b}/1)))"),
+        ] {
+            assert!(matches!(
+                ConfidentialDescriptor::<DescriptorPublicKey>::from_str(&desc),
+                Err(Error::NonDefiniteKey(NonDefiniteKeyError::HardenedStep))
+            ));
+        }
+
+        for (first, second) in [("<0;1>", "<0;1;2>"), ("<0;1;2>", "<0;1>")] {
+            for inner in [
+                format!("elwsh(multi(2,{a}/{first}/*,{b}/{second}/*))"),
+                format!("elcovwsh({a}/{first}/*,pk({b}/{second}/*))"),
+            ] {
+                // `from_tree` does not check the path counts, so this reaches `from_elip151`.
+                let tree = expression::Tree::from_str(&inner).unwrap();
+                let desc = OrdinaryDescriptor::<DescriptorPublicKey>::from_tree(tree.root()).unwrap();
+                assert!(matches!(
+                    Key::from_elip151(&desc),
+                    Err(Error::MultipathDescLenMismatch)
+                ));
+                assert!(matches!(
+                    ConfidentialDescriptor::<DescriptorPublicKey>::from_str(&format!("ct(elip151,{inner})")),
+                    Err(Error::MultipathDescLenMismatch)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn elip151_invalid_built_keys() {
+        use crate::descriptor::{DerivPaths, NonDefiniteKeyError};
+
+        let xpub = "tpubDCRMaF33e44pcJj534LXVhFbHibPbJ5vuLhSSPFAw57kYURv4tzXFL6LSnd78bkjqdmE3USedkbpXJUPA1tdzKfuYSL7PianceqAhwL2UkA";
+        let key = |s: &str| DescriptorPublicKey::from_str(&format!("{xpub}{s}")).unwrap();
+
+        let mut deep = key("/*");
+        if let DescriptorPublicKey::XPub(ref mut k) = deep {
+            k.xkey.depth = 255;
+        }
+        let desc = OrdinaryDescriptor::<DescriptorPublicKey>::new_wpkh(deep).unwrap();
+        assert!(matches!(
+            Key::from_elip151(&desc),
+            Err(Error::NonDefiniteKey(NonDefiniteKeyError::MaximumDepthExceeded))
+        ));
+
+        let two = key("/<0;1>/*");
+        let mut one = two.clone();
+        if let DescriptorPublicKey::MultiXPub(ref mut k) = one {
+            k.derivation_paths = DerivPaths::single(k.derivation_paths.paths()[0].clone());
+        }
+        for keys in [vec![one.clone(), two.clone()], vec![two, one]] {
+            let desc =
+                OrdinaryDescriptor::<DescriptorPublicKey>::new_wsh_sortedmulti(2, keys).unwrap();
+            assert!(matches!(
+                Key::from_elip151(&desc),
+                Err(Error::MultipathDescLenMismatch)
+            ));
+        }
     }
 }
