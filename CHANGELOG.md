@@ -23,6 +23,7 @@
 - `DescriptorSecretKey::to_public` converts a multi-xpriv whose hardened steps are shared by all its paths, so `Descriptor::parse_descriptor` accepts such keys.
 - A WIF secret key and a hex `ct()` view key keep their key origin, which was previously dropped.
 - Add a `parse_descriptor_definite` fuzz target.
+- `Interpreter::from_txdata` and `Interpreter::from_txdata_ext` now return `interpreter::Error::IncorrectWScriptHash` if the spent P2WSH output does not commit to the supplied legacy covenant (`elcovwsh`) witness script. `PsbtExt::extract` runs the interpreter, so it now rejects these spends too. Elements nodes already rejected these spends. [#118](https://github.com/ElementsProject/elements-miniscript/issues/118)
 
 # 0.5.0 - Sep 20, 2026
 
