@@ -67,4 +67,12 @@ mod test {
         assert_eq!(format!("{:#}", desc), "elpkh(A#B)");
         assert_eq!(desc.to_string(), s);
     }
+
+    #[test]
+    fn roundtrip_taproot_with_extensions() {
+        let s = "eltr(A#B,and_v(v:pk(C),is_exp_asset(out_asset(0))))#69vflggu";
+        let desc = Descriptor::<String>::from_str(s).unwrap();
+        assert!(matches!(desc, Descriptor::TrExt(_)));
+        assert_eq!(desc.to_string(), s);
+    }
 }

@@ -25,6 +25,7 @@ use bitcoin::WitnessVersion;
 use elements::{secp256k1_zkp as secp256k1, secp256k1_zkp, Script, TxIn};
 use {bitcoin, elements};
 
+use crate::expression::FromTree;
 use crate::extensions::{CovExtArgs, ExtParam, ParseableExt};
 use crate::miniscript::{Legacy, Miniscript, Segwitv0};
 use crate::{
@@ -1196,22 +1197,16 @@ impl_from_str!(
                 "Not an Elements Descriptor",
             )));
         }
-        // eltr is parsed without extensions first, and then with the extension
-        // type T. Tr::from_str will check the checksum
-        // match "tr(" to handle more extensibly
-        let desc = if s.starts_with(&format!("{}tr", ELMTS_STR)) {
-            // First try parsing without extensions
-            match Tr::<Pk, NoExt>::from_str(s) {
+        let tree = expression::Tree::from_str(s)?;
+        let top = tree.root();
+        // Reuse the verified tree when retrying eltr with extensions.
+        let desc = if s.starts_with("eltr") {
+            match Tr::<Pk, NoExt>::from_tree(top) {
                 Ok(tr) => Descriptor::Tr(tr),
-                Err(_) => {
-                    // Try parsing with extensions
-                    let tr = Tr::<Pk, T>::from_str(s)?;
-                    Descriptor::TrExt(tr)
-                }
+                Err(_) => Descriptor::TrExt(Tr::from_tree(top)?),
             }
         } else {
-            let top = expression::Tree::from_str(s)?;
-            expression::FromTree::from_tree(top.root())?
+            Self::from_tree(top)?
         };
 
         if desc.multipath_length_mismatch() {
